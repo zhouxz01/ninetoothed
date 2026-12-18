@@ -321,13 +321,16 @@ def _cncc_identity(path: str, size: int, mtime_ns: int) -> dict[str, Any]:
 _ASCENDC_ARCH_ALIASES = {
     "dav-c220": "dav-c220",
     "dav_c220": "dav-c220",
-    "ascend910b": "dav-c220",
-    "910b": "dav-c220",
-    "ascend910b1": "dav-c220",
-    "ascend910b2": "dav-c220",
-    "ascend910b2c": "dav-c220",
-    "ascend910b3": "dav-c220",
-    "ascend910b4": "dav-c220",
+    "dav-c220-mix": "dav-c220",
+    "dav-c220-vec": "dav-c220-vec",
+    "dav_c220_vec": "dav-c220-vec",
+    "ascend910b": "dav-c220-vec",
+    "910b": "dav-c220-vec",
+    "ascend910b1": "dav-c220-vec",
+    "ascend910b2": "dav-c220-vec",
+    "ascend910b2c": "dav-c220-vec",
+    "ascend910b3": "dav-c220-vec",
+    "ascend910b4": "dav-c220-vec",
 }
 
 
@@ -376,7 +379,7 @@ def resolve_ascendc_arch(arch: str) -> str:
         except (OSError, IndexError):
             pass
 
-    return "dav-c220"
+    return "dav-c220-vec"
 
 
 def _ascend_home_path() -> Path | None:

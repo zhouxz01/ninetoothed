@@ -1176,6 +1176,39 @@ class _ApplicationSSABuilder:
 
         name = _call_leaf_name(node.func)
 
+        if (
+            name == "arange"
+            and len(node.args) == 2
+            and not node.keywords
+            and all(
+                isinstance(arg, ast.Constant) and type(arg.value) is int
+                for arg in node.args
+            )
+        ):
+            operands = tuple(
+                self._lower_expr(arg, operations, env).name for arg in node.args
+            )
+            extent = node.args[1].value - node.args[0].value
+            return self._emit(
+                operations,
+                "call.arange",
+                operands=operands,
+                attrs={"callee": _unparse(node.func), "extent": extent},
+                result_type=ssa.Type(
+                    kind="tensor", shape=(str(extent),), dtype="int32"
+                ),
+            )
+
+        if name == "program_id" and len(node.args) == 1 and not node.keywords:
+            axis = self._lower_expr(node.args[0], operations, env)
+            return self._emit(
+                operations,
+                "call.program_id",
+                operands=(axis.name,),
+                attrs={"callee": _unparse(node.func)},
+                result_type=ssa.Type(kind="scalar", dtype="int32"),
+            )
+
         if name == "cast":
             if len(node.args) != 2 or node.keywords:
                 raise _lowering_error(

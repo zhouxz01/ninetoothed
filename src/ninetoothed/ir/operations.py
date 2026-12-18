@@ -148,7 +148,15 @@ def verify_operation_types(
     }
     expected = None
 
-    if code == "dtype.constant":
+    if code == "call.arange" and "extent" in operation.attrs:
+        expected = ssa.Type(
+            kind="tensor",
+            shape=(str(operation.attrs["extent"]),),
+            dtype="int32",
+        )
+    elif code == "call.program_id":
+        expected = ssa.Type(kind="scalar", dtype="int32")
+    elif code == "dtype.constant":
         from ninetoothed.dtype import normalize_dtype
 
         value = operation.attrs.get("value")
