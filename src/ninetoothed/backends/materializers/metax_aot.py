@@ -1,9 +1,8 @@
 """Export a lowered NineToothed Triton kernel for a native MetaX MACA caller."""
 
-from pathlib import Path
 import re
 
-from ninetoothed.compiler.runtime import import_python_module
+from ninetoothed.backends.materializers._triton_aot import TritonAotExporter
 
 
 def _verify_maca_abi(compiled, runtime_count):
@@ -34,92 +33,41 @@ def _verify_maca_abi(compiled, runtime_count):
         )
 
 
-def _build_bindings(
-    kernel_fn,
-    meta,
-    *,
-    block,
-    const_strides,
-    aligned_inputs,
-    divisible_by,
-    constexpr_params,
-):
-    """Map lowered SSA inputs to Triton signatures, attributes, and C++ guards."""
-    declared_strides = dict(const_strides or {})
-    aligned_set = set(aligned_inputs)
-    multiples = dict(divisible_by or {})
-    fixed_layout = dict(constexpr_params or {})
-    constants = {}
-    checks = []
-    divisible_indices = set()
-    bindings = {}
+class _MetaXAotExporter(TritonAotExporter):
+    _source_encoding = "utf-8"
+    _divisibility_first = True
+    _invalid_divisor = "divisible_by currently supports divisor 16 only"
+    _invalid_constant = "constexpr_params values must be non-negative int"
+    _divisibility_mismatch = "{field} alignment mismatch at input {index}, axis {axis}"
+    _layout_mismatch = "{field} mismatch at input {index}, axis {axis}"
+    _constexpr_signature = True
+    _constants_keyword = "constexprs"
+    _report_compile_signature = True
+    _scratch_declaration = "  void* scratch = nullptr;\n"
 
-    for input_idx, value in enumerate(meta["ssa"]["inputs"]):
-        attrs = value["type"]["attrs"]
-        dtype = attrs["source_dtype"]
-        if attrs["source_ndim"]:
-            if input_idx in aligned_set:
-                aligned_set.remove(input_idx)
-                divisible_indices.add(kernel_fn.arg_names.index(value["name"]))
-                checks.append(
-                    f"  if (reinterpret_cast<uintptr_t>(views[{input_idx}].data) % 16 != 0) {{\n"
-                    f'    throw std::invalid_argument("unaligned input {input_idx}");\n'
-                    "  }"
-                )
-            bindings[value["name"]] = ("*" + dtype, f"&views[{input_idx}].data")
-        else:
-            bindings[value["name"]] = (dtype, f"views[{input_idx}].data")
+    def _kernel_name(self, artifact):
+        return artifact.metadata["kernel_name"]
 
-        for field_name, symbol_names in (
-            ("sizes", attrs["source_shape"]),
-            ("strides", attrs["source_strides"]),
-        ):
-            for axis, symbol in enumerate(symbol_names):
-                bindings[symbol] = ("i64", f"&views[{input_idx}].{field_name}[{axis}]")
-                key = (input_idx, field_name, axis)
-                if key in multiples:
-                    divisor = multiples.pop(key)
-                    if type(divisor) is not int or divisor != 16:
-                        raise ValueError("divisible_by currently supports divisor 16 only")
-                    if symbol in kernel_fn.arg_names:
-                        divisible_indices.add(kernel_fn.arg_names.index(symbol))
-                    checks.append(
-                        f"  if (views[{input_idx}].{field_name}[{axis}] % {divisor} != 0) {{\n"
-                        f'    throw std::invalid_argument("{field_name} alignment mismatch at '
-                        f'input {input_idx}, axis {axis}");\n'
-                        "  }"
-                    )
-                if key in fixed_layout:
-                    val = fixed_layout.pop(key)
-                    if type(val) is not int or val < 0:
-                        raise ValueError("constexpr_params values must be non-negative int")
-                    if symbol in kernel_fn.arg_names:
-                        constants[symbol] = val
-                    checks.append(
-                        f"  if (views[{input_idx}].{field_name}[{axis}] != {val}) {{\n"
-                        f'    throw std::invalid_argument("{field_name} mismatch at input '
-                        f'{input_idx}, axis {axis}");\n'
-                        "  }"
-                    )
-                if field_name == "strides" and (input_idx, axis) in declared_strides:
-                    stride = declared_strides.pop((input_idx, axis))
-                    if type(stride) is not int or stride not in (0, 1):
-                        raise ValueError("constant stride must be 0 or 1")
-                    if symbol in kernel_fn.arg_names:
-                        constants[symbol] = stride
-                    checks.append(
-                        f"  if (views[{input_idx}].strides[{axis}] != {stride}) {{\n"
-                        f'    throw std::invalid_argument("stride mismatch at input '
-                        f'{input_idx}, axis {axis}");\n'
-                        "  }"
-                    )
+    def _kernel_source(self, artifact):
+        return next(iter(artifact.sources.values()))
 
-    if declared_strides or aligned_set or multiples or fixed_layout:
-        raise ValueError("unknown input index or layout axis in AOT hints")
-    if "BLOCK" in kernel_fn.arg_names:
-        constants["BLOCK"] = block
+    def _attributes(self, _descriptor, arg_names, constants, divisible_symbols):
+        indices = sorted({arg_names.index(symbol) for symbol in divisible_symbols})
+        return {
+            (index,): [["tt.divisibility", 16]]
+            for index in indices
+            if arg_names[index] not in constants
+        }
 
-    return bindings, constants, divisible_indices, checks
+    def _compile_options(self, num_warps, num_stages):
+        options = {"num_warps": num_warps}
+        if num_stages is not None:
+            options["num_stages"] = num_stages
+        return options
+
+    def _validate_image(self, compiled, runtime_signature):
+        _verify_maca_abi(compiled, len(runtime_signature))
+        return compiled.asm["mcfatbin"], {}
 
 
 def export_metax(
@@ -135,76 +83,14 @@ def export_metax(
     constexpr_params=None,
 ):
     """Compile a lowered NineToothed Triton artifact into a C++ .inc launcher."""
-    import triton
-    from triton.compiler import ASTSource
-
-    meta = artifact.metadata
-    name = meta["kernel_name"]
-    out_dir = Path(output_dir)
-    out_dir.mkdir(parents=True, exist_ok=True)
-    source = out_dir / f"{name}.py"
-    source.write_text(next(iter(artifact.sources.values())), encoding="utf-8")
-    kernel_fn = getattr(import_python_module(source), f"{name}_kernel")
-
-    bindings, constants, divisible_indices, checks = _build_bindings(
-        kernel_fn,
-        meta,
+    return _MetaXAotExporter().export(
+        artifact,
+        output_dir,
         block=block,
+        num_warps=num_warps,
+        num_stages=num_stages,
         const_strides=const_strides,
         aligned_inputs=aligned_inputs,
         divisible_by=divisible_by,
         constexpr_params=constexpr_params,
     )
-    signature = {
-        arg: "constexpr" if arg in constants else bindings[arg][0]
-        for arg in kernel_fn.arg_names
-    }
-    attrs = {
-        (idx,): [["tt.divisibility", 16]]
-        for idx in sorted(divisible_indices)
-        if kernel_fn.arg_names[idx] not in constants
-    }
-    options = {"num_warps": num_warps}
-    if num_stages is not None:
-        options["num_stages"] = num_stages
-
-    compiled = triton.compile(
-        ASTSource(kernel_fn, signature, constexprs=constants, attrs=attrs),
-        options=options,
-    )
-    runtime_args = [arg for arg in kernel_fn.arg_names if arg not in constants]
-    _verify_maca_abi(compiled, len(runtime_args))
-
-    image = compiled.asm["mcfatbin"]
-    info = compiled.metadata
-    arg_ptrs = [
-        f"const_cast<void*>(static_cast<const void*>({bindings[arg][1]}))"
-        for arg in runtime_args
-    ]
-    checks_block = ("\n".join(checks) + "\n") if checks else ""
-    args_joined = ",\n      ".join(arg_ptrs + ["&scratch", "&scratch"])
-    image_bytes = ",".join(str(b) for b in image)
-    threads = num_warps * info.target.warp_size
-
-    unit = (
-        f"\nvoid {name}(const View* views, uint64_t grid, void* stream) {{\n"
-        f"  alignas(16) static const unsigned char image[] = {{{image_bytes}}};\n"
-        f"{checks_block}"
-        f"  static ModuleCache cache;\n"
-        f"  void* scratch = nullptr;\n"
-        f"  void* args[] = {{\n"
-        f"      {args_joined},\n"
-        f"  }};\n"
-        f'  cache.launch(image, "{info.name}", grid, {threads}, '
-        f"{info.shared}, stream, args);\n"
-        f"}}\n"
-    )
-    (out_dir / f"{name}.inc").write_text(unit, encoding="utf-8")
-    return {
-        "entry": info.name,
-        "bytes": len(image),
-        "signature": signature,
-        "warps": num_warps,
-        "warp_size": info.target.warp_size,
-        "shared": info.shared,
-    }
