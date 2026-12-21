@@ -326,6 +326,7 @@ class AscendCTarget(CScalarArithmeticMixin, EmitterTarget):
         kernel_name = context.kernel.kernel_name
 
         vec_plan = plan_ascendc_vector(context, gm)
+
         if vec_plan is not None:
             context.scheduled_metadata["ascendc_execution"] = {
                 "physical_blocks": vec_plan.max_cores,
@@ -338,6 +339,7 @@ class AscendCTarget(CScalarArithmeticMixin, EmitterTarget):
                 + common.indent_block(vec_plan.body, "        ")
                 + "\n        return;\n    }\n"
             )
+
             if vec_plan.blocks_expr == "1":
                 launch_stmt = f"    {kernel_name}_kernel<<<1, nullptr, {stream}>>>({', '.join(arguments)});"
             else:
@@ -411,6 +413,7 @@ def _ascendc_reduction_update(operator: str, lhs: str, rhs: str, *, target) -> s
 def _ascendc_scalar_tile_storage(slots):
     if any(dtype == "NtBFloat16" for dtype, _, _, _ in slots):
         raise ValueError("NtBFloat16 cannot be stored in __ubuf__ scalar tile arena.")
+
     offsets = []
     size = 0
 

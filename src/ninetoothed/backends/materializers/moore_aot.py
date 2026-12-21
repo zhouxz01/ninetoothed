@@ -22,17 +22,20 @@ class _MooreAotExporter(TritonAotExporter):
 
     def _attributes(self, descriptor, arg_names, constants, divisible_symbols):
         indices = sorted({arg_names.index(symbol) for symbol in divisible_symbols})
+
         return property_attrs(descriptor, indices)
 
     def _compile_options(self, num_warps, num_stages):
         options = super()._compile_options(num_warps, num_stages)
         options["en_wmma"] = bool(self._en_wmma)
+
         return options
 
     @contextmanager
     def _compile_context(self):
         # A host CC setting can interfere with MUSA compiler probes.
         saved_cc = os.environ.pop("CC", None)
+
         try:
             yield
         finally:
@@ -42,17 +45,20 @@ class _MooreAotExporter(TritonAotExporter):
     def _validate_image(self, compiled, runtime_signature):
         info = compiled.metadata
         llir = compiled.asm.get("llir", "")
+
         if info.target.backend != "musa" or "mtgpu_kernel" not in llir:
-            raise ValueError(f"expected MUSA mtgpu target, got {info.target}")
+            raise ValueError(f"Expected MUSA mtgpu target, got {info.target}.")
 
         entry, params = llir_entry_params(llir, info.name, "MUSA")
+
         if len(params) != len(runtime_signature):
             raise ValueError(
-                f"unexpected MUSA kernel ABI ({len(params)} != {len(runtime_signature)}): "
-                f"{entry}"
+                f"Unexpected MUSA kernel ABI ({len(params)} != {len(runtime_signature)}): "
+                f"{entry}."
             )
 
         image = elf64_image(compiled, "mubin", "expected an ELF64 MUSA .mubin image")
+
         return image, {"en_wmma": bool(self._en_wmma)}
 
 

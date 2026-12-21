@@ -2236,13 +2236,17 @@ def _render_unchecked_scalar_expr(
             # Triton requires literal/constexpr endpoints even when the SSA
             # value has already been named in the surrounding block.
             resolved_args = []
+
             for operand, arg in zip(op.operands, args):
                 producer = ctx.operations.get(operand)
+
                 if producer is not None and producer.opcode == "arith.constant":
                     resolved_args.append(target.literal(producer.attrs["value"]))
                 else:
                     resolved_args.append(arg)
+
             args = tuple(resolved_args)
+
         if target.vector_value_semantics and "libdevice." in str(
             op.attrs.get("callee", "")
         ):

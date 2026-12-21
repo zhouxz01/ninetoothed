@@ -1,8 +1,8 @@
 """Pure C++ MACA AOT contract and concurrency tests for MetaX C500."""
 
 import os
-from pathlib import Path
 import subprocess
+from pathlib import Path
 
 import pytest
 
@@ -11,11 +11,12 @@ import ninetoothed as nt
 
 def _add_layout(x, y, out):
     block = 256
+
     return x.tile((block,)), y.tile((block,)), out.tile((block,))
 
 
 def _add_app(x, y, out):
-    out = x + y
+    out = x + y  # noqa: F841
 
 
 def _compile_and_run_cpp(tmp_path, cpp_source, extra_flags=()):
@@ -53,6 +54,7 @@ def _compile_and_run_cpp(tmp_path, cpp_source, extra_flags=()):
 def _require_maca():
     if not os.environ.get("MACA_PATH"):
         pytest.skip("MACA toolchain required")
+
     import triton
 
     if triton.runtime.driver.active.get_current_target().backend != "maca":
@@ -84,9 +86,7 @@ def test_metax_dynamic_and_specialized_aot(tmp_path, y_stride):
     )
     assert info["warp_size"] == 64
     assert all(
-        dtype == "i64"
-        for name, dtype in info["signature"].items()
-        if "_size_" in name
+        dtype == "i64" for name, dtype in info["signature"].items() if "_size_" in name
     )
     expected_constexpr = int("BLOCK" in info["signature"]) + int(specialized)
     assert list(info["signature"].values()).count("constexpr") == expected_constexpr
@@ -249,9 +249,12 @@ def test_metax_invalid_hints_rejected(tmp_path):
         kernel_name="bad_hints",
         max_num_configs=1,
     )
+
     with pytest.raises(ValueError):
         metax_aot.export_metax(artifact, tmp_path, const_strides={(0, 0): 2})
+
     with pytest.raises(ValueError):
         metax_aot.export_metax(artifact, tmp_path, divisible_by={(0, "sizes", 0): 8})
+
     with pytest.raises(ValueError):
         metax_aot.export_metax(artifact, tmp_path, aligned_inputs=(9,))

@@ -1,8 +1,8 @@
 """Exercise the Hygon DCU (gfx9xx) Triton 3.1 dynamic HIP AOT ABI without Python."""
 
 import os
-from pathlib import Path
 import subprocess
+from pathlib import Path
 
 import pytest
 
@@ -16,7 +16,7 @@ def _add_layout(lhs, rhs, out):
 
 
 def _add_app(lhs, rhs, out):
-    out = lhs + rhs
+    out = lhs + rhs  # noqa: F841
 
 
 def _gemm_layout(lhs, rhs, out):
@@ -25,23 +25,29 @@ def _gemm_layout(lhs, rhs, out):
     lhs_tiles.dtype = lhs_tiles.dtype.squeeze(0)
     rhs_tiles = rhs.tile((32, 64)).tile((-1, 1)).expand((result.shape[0], -1))
     rhs_tiles.dtype = rhs_tiles.dtype.squeeze(1)
+
     return lhs_tiles, rhs_tiles, result
 
 
 def _gemm_app(lhs_tiles, rhs_tiles, out):
     acc = ntl.zeros(out.shape, dtype=ntl.float32)
+
     for k_idx in range(lhs_tiles.shape[0]):
         acc += ntl.dot(lhs_tiles[k_idx], rhs_tiles[k_idx])
+
     out = acc
 
 
 def _require_hygon_dcu():
     dtk_root = os.environ.get("DTK_ROOT") or os.environ.get("ROCM_PATH") or "/opt/dtk"
+
     if not Path(dtk_root, "include", "hip", "hip_runtime_api.h").exists():
         pytest.skip("DTK HIP headers required")
+
     import triton
 
     target = triton.runtime.driver.active.get_current_target()
+
     if (
         target.backend != "hip"
         or not isinstance(target.arch, str)
@@ -56,8 +62,10 @@ def _compile_cpp(source_path, executable_path, dtk_root, extra_flags=()):
     from ninetoothed.backends.materializers import hygon_aot
 
     lib_dir = Path(dtk_root, "lib")
+
     if not (lib_dir / "libamdhip64.so").exists():
         lib_dir = Path(dtk_root, "lib64")
+
     cmd = [
         "c++",
         "-std=c++17",
@@ -397,7 +405,7 @@ def test_hygon_mmac_dot(tmp_path):
         const_strides={(0, 1): 1, (1, 1): 1, (2, 1): 1},
         aligned_inputs=(0, 1, 2),
     )
-    assert info["has_mmac"], "expected v_mmac/v_mfma matrix instruction in AMDGCN"
+    assert info["has_mmac"], "Expected v_mmac/v_mfma matrix instruction in AMDGCN."
 
     source = tmp_path / "mmac_gemm.cpp"
     source.write_text(

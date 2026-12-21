@@ -8,28 +8,33 @@ from ninetoothed.backends.materializers._triton_aot import TritonAotExporter
 def _verify_maca_abi(compiled, runtime_count):
     """Verify target metadata, zero scratch requirements, and LLIR arg count."""
     info = compiled.metadata
+
     if (
         info.target.backend != "maca"
         or info.target.warp_size != 64
         or not compiled.asm.get("mcfatbin")
     ):
-        raise ValueError(f"unsupported MACA target, got {info.target}")
+        raise ValueError(f"Unsupported MACA target, got {info.target}.")
+
     if info.global_scratch_size or info.profile_scratch_size:
-        raise ValueError("MACA AOT requires zero global and profile scratch")
+        raise ValueError("MACA AOT requires zero global and profile scratch.")
 
     llir = compiled.asm.get("llir", "")
     match = re.search(
         rf"define\s+metaxgpu_kernel\s+void\s+@{re.escape(info.name)}\((.*)\)\s*(?:#\d+\s*)?\{{",
         llir,
     )
+
     if match is None:
-        raise ValueError(f"missing MACA LLIR entry for {info.name}")
+        raise ValueError(f"Missing MACA LLIR entry for {info.name}.")
+
     llir_args = [a.strip() for a in match.group(1).split(",") if a.strip()]
     # Triton 3.6 MACA appends two scratch pointers (global_scratch, profile_scratch).
+
     if len(llir_args) != runtime_count + 2:
         raise ValueError(
-            f"unexpected MACA LLIR arg count for {info.name}: "
-            f"got {len(llir_args)}, expected {runtime_count + 2}"
+            f"Unexpected MACA LLIR arg count for {info.name}: "
+            f"got {len(llir_args)}, expected {runtime_count + 2}."
         )
 
 
@@ -53,6 +58,7 @@ class _MetaXAotExporter(TritonAotExporter):
 
     def _attributes(self, _descriptor, arg_names, constants, divisible_symbols):
         indices = sorted({arg_names.index(symbol) for symbol in divisible_symbols})
+
         return {
             (index,): [["tt.divisibility", 16]]
             for index in indices
@@ -61,12 +67,14 @@ class _MetaXAotExporter(TritonAotExporter):
 
     def _compile_options(self, num_warps, num_stages):
         options = {"num_warps": num_warps}
+
         if num_stages is not None:
             options["num_stages"] = num_stages
         return options
 
     def _validate_image(self, compiled, runtime_signature):
         _verify_maca_abi(compiled, len(runtime_signature))
+
         return compiled.asm["mcfatbin"], {}
 
 

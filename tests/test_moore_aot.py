@@ -1,8 +1,8 @@
 """Exercise the Moore Threads MUSA dynamic AOT ABI without a Python runtime."""
 
 import os
-from pathlib import Path
 import subprocess
+from pathlib import Path
 
 import pytest
 
@@ -50,7 +50,7 @@ def _add_layout(lhs, rhs, out):
 
 
 def _add_app(lhs, rhs, out):
-    out = lhs + rhs
+    out = lhs + rhs  # noqa: F841
 
 
 def _dot_layout(lhs, rhs, out):
@@ -58,7 +58,7 @@ def _dot_layout(lhs, rhs, out):
 
 
 def _dot_app(lhs, rhs, out):
-    out = ntl.dot(lhs, rhs)
+    out = ntl.dot(lhs, rhs)  # noqa: F841
 
 
 def _require_moore_musa():
@@ -68,14 +68,17 @@ def _require_moore_musa():
         or os.environ.get("MUSA_PATH")
         or "/usr/local/musa"
     )
+
     if not Path(musa_root, "include", "musa.h").exists():
         pytest.skip("MUSA SDK headers required")
+
     import triton
 
     try:
         target = triton.runtime.driver.active.get_current_target()
     except Exception:
         pytest.skip("Active MUSA device required")
+
     if target.backend != "musa":
         pytest.skip("MUSA device required")
     return musa_root
@@ -108,6 +111,7 @@ def _lower_bf16_add(kernel_name):
     from ninetoothed.compiler import lower
 
     specs = tuple(nt.Tensor(1, dtype=nt.bfloat16) for _ in range(3))
+
     return lower(
         _add_layout,
         _add_app,

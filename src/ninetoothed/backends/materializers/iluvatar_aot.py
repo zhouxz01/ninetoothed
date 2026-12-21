@@ -20,12 +20,17 @@ class _IluvatarAotExporter(TritonAotExporter):
         return AttrsDescriptor
 
     def _attributes(self, descriptor, arg_names, constants, divisible_symbols):
-        return property_attrs(descriptor, [arg_names.index(arg) for arg in divisible_symbols])
+        return property_attrs(
+            descriptor, [arg_names.index(arg) for arg in divisible_symbols]
+        )
 
     def _validate_image(self, compiled, runtime_signature):
         info = compiled.metadata
-        if info.target.backend != "cuda" or "iluvatar_kernel" not in compiled.asm.get("llir", ""):
-            raise ValueError(f"expected Corex target, got {info.target}")
+
+        if info.target.backend != "cuda" or "iluvatar_kernel" not in compiled.asm.get(
+            "llir", ""
+        ):
+            raise ValueError(f"Expected Corex target, got {info.target}.")
 
         # Corex's LLIR has one parameter per runtime argument.
         entry = next(
@@ -34,8 +39,9 @@ class _IluvatarAotExporter(TritonAotExporter):
             if line.startswith("define ") and f"@{info.name}(" in line
         )
         param_list = entry.split(f"@{info.name}(", 1)[1].rsplit(")", 1)[0]
+
         if len(param_list.split(",")) != len(runtime_signature):
-            raise ValueError(f"unexpected Corex kernel ABI: {entry}")
+            raise ValueError(f"Unexpected Corex kernel ABI: {entry}.")
         return elf64_image(compiled, "cubin", "expected an ELF64 Corex image"), {}
 
 

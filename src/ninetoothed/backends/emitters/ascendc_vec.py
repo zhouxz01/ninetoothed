@@ -12,7 +12,6 @@ multi-core (up to 48 AIV cores on Ascend 910B/dav-c220) bulk DataCopy/DataCopyPa
 """
 
 from __future__ import annotations
-from __future__ import annotations
 
 from ninetoothed.backends.emitters._ascendc_vec_body import _lower_ssa_vector_body
 from ninetoothed.backends.emitters._ascendc_vec_dma import (
@@ -40,47 +39,62 @@ def plan_ascendc_vector(
 ) -> AscendCVectorPlan | None:
     """Try to build a multi-core vectorized AscendC UB plan for `context`."""
     program = context.kernel.ssa
+
     if program is None or len(program.blocks) != 1:
         return None
 
     operations = program.blocks[0].operations
+
     if not operations:
         return None
 
     for op in operations:
         if op.opcode not in _SUPPORTED_OPCODES:
             return None
+
         if getattr(op, "regions", ()):
             return None
 
     tensor_inputs = []
     scalar_inputs = []
     tensor_outputs = []
+
     for name in context.variables:
         info = context.tensors.get(name)
+
         if info is None:
             return None
+
         dtype = _norm_dtype(info.dtype)
+
         if info.ndim == 0:
             if dtype not in _SUPPORTED_DTYPES and dtype not in {"int32", "int64"}:
                 return None
+
             scalar_inputs.append(name)
         else:
             if dtype not in _SUPPORTED_DTYPES:
                 return None
+
             if (info.attrs or {}).get("jagged_dim") is not None:
                 return None
+
             tensor_inputs.append(name)
 
     for name in context.outputs:
         info = context.tensors.get(name)
+
         if info is None or info.ndim == 0:
             return None
+
         dtype = _norm_dtype(info.dtype)
+
         if dtype not in _SUPPORTED_DTYPES:
             return None
+
         if (info.attrs or {}).get("jagged_dim") is not None:
             return None
+
         tensor_outputs.append(name)
 
     if not tensor_outputs:
@@ -97,6 +111,7 @@ def plan_ascendc_vector(
             tuple(scalar_inputs),
             tuple(tensor_outputs),
         )
+
         if plan_1d is not None:
             return plan_1d
 
@@ -122,23 +137,30 @@ def _try_plan_1d_elementwise(
     ref_shape = None
     ref_app = None
     extra_shape_guards = []
+
     for name in all_tensors:
         info = context.tensors[name]
         attrs = info.attrs or {}
+
         if attrs.get("source_ndim") != 1:
             return None
+
         if _tensor_layout_ops(info) != ("tile",):
             return None
+
         shape = _tensor_source_shape(info)
         app = _tensor_app_shape(info)
+
         if not shape or len(shape) != 1 or len(app) != 1:
             return None
+
         if ref_shape is None:
             ref_shape = shape[0]
             ref_app = app[0]
         else:
             if app[0] != ref_app:
                 return None
+
             if shape[0] != ref_shape:
                 extra_shape_guards.append(
                     f"(({c_integer_expr(shape[0])}) == ({c_integer_expr(ref_shape)}))"
@@ -152,19 +174,23 @@ def _try_plan_1d_elementwise(
     elem_bytes = {}
     span_elems = {}
     same_domain = set()
+
     for name in all_tensors:
         info = context.tensors[name]
         dtype = _norm_dtype(info.dtype)
         elem_bytes[name] = _SUPPORTED_DTYPES[dtype][1]
         span_elems[name] = n_expr
         strides = _tensor_source_strides(info)
+
         if strides:
             s0 = c_integer_expr(strides[0])
             guard_terms.append(f"(({s0}) == 1)")
+
     for out in tensor_outputs:
         for inp in tensor_inputs:
             if elem_bytes[out] == elem_bytes[inp]:
                 same_domain.add((out, inp))
+
     guard_terms.append(
         _safe_alias_guard(
             gm, tensor_inputs, tensor_outputs, elem_bytes, span_elems, same_domain
@@ -182,6 +208,7 @@ def _try_plan_1d_elementwise(
         app_cols_expr=c_integer_expr(ref_app),
         aligned_var="nt_aligned",
     )
+
     if lowered is None:
         return None
 
@@ -190,9 +217,12 @@ def _try_plan_1d_elementwise(
     work_bytes = n_f32_slots * 4
     # Double-buffer IO buffers (ping-pong) while sharing f32 compute slots!
     bytes_per_elem_db = io_bytes * 2 + work_bytes
+
     if bytes_per_elem_db <= 0:
         return None
+
     chunk = min(8192, ((_UB_BUDGET_BYTES - 512) // bytes_per_elem_db) // 64 * 64)
+
     if chunk < 64:
         return None
 
@@ -214,13 +244,14 @@ def _try_plan_1d_elementwise(
         "int32_t nt_off = 0;",
     ]
 
-    # Allocate ping-pong IO buffers [2] and shared f32 work buffers
+    # Allocate ping-pong I/O buffers and shared f32 work buffers.
     for var_name, c_type, bpe in io_specs:
         lines.append(f"LocalTensor<{c_type}> {var_name}_db[2];")
         lines.append(f"{var_name}_db[0] = nt_raw[nt_off].ReinterpretCast<{c_type}>();")
         lines.append(f"nt_off += NT_CHUNK * {bpe};")
         lines.append(f"{var_name}_db[1] = nt_raw[nt_off].ReinterpretCast<{c_type}>();")
         lines.append(f"nt_off += NT_CHUNK * {bpe};")
+
     for s_idx in range(n_f32_slots):
         lines.append(
             f"LocalTensor<float> nt_f{s_idx} = nt_raw[nt_off].ReinterpretCast<float>();"
@@ -250,6 +281,7 @@ def _try_plan_1d_elementwise(
             "    WaitFlag<HardEvent::V_MTE2>(nt_p);",
         ]
     )
+
     for var_name, c_type, _ in io_specs:
         lines.append(f"    LocalTensor<{c_type}> {var_name} = {var_name}_db[nt_p];")
 
@@ -268,6 +300,7 @@ def _try_plan_1d_elementwise(
                 f"nt_gt_{name}",
             )
         )
+
     lines.append("    SetFlag<HardEvent::MTE2_V>(nt_p);")
     lines.append("    WaitFlag<HardEvent::MTE2_V>(nt_p);")
 
@@ -277,6 +310,7 @@ def _try_plan_1d_elementwise(
     lines.append("    SetFlag<HardEvent::V_MTE2>(nt_p);")
     lines.append("    SetFlag<HardEvent::V_MTE3>(nt_p);")
     lines.append("    WaitFlag<HardEvent::V_MTE3>(nt_p);")
+
     for name in tensor_outputs:
         _, bpe, _ = _SUPPORTED_DTYPES[_norm_dtype(context.tensors[name].dtype)]
         lines.extend(
@@ -291,6 +325,7 @@ def _try_plan_1d_elementwise(
                 f"nt_gt_{name}",
             )
         )
+
     lines.append("    SetFlag<HardEvent::MTE3_MTE2>(nt_p);")
     lines.append("}")
     lines.append("WaitFlag<HardEvent::MTE3_MTE2>(0);")
@@ -300,6 +335,7 @@ def _try_plan_1d_elementwise(
 
     # Smart core scaling: avoid launching 48 cores on tiny Decode vectors!
     min_per_core = max(chunk, 4096)
+
     if n_expr.isdigit() and int(n_expr) <= min_per_core:
         blocks_expr = "1"
     else:

@@ -1,8 +1,8 @@
 """Exercise the NVIDIA sm_80+ Triton 3.6 dynamic AOT ABI without a Python runtime."""
 
 import os
-from pathlib import Path
 import subprocess
+from pathlib import Path
 
 import pytest
 
@@ -16,7 +16,7 @@ def _add_layout(lhs, rhs, out):
 
 
 def _add_app(lhs, rhs, out):
-    out = lhs + rhs
+    out = lhs + rhs  # noqa: F841
 
 
 def _gemm_layout(lhs, rhs, out):
@@ -25,23 +25,31 @@ def _gemm_layout(lhs, rhs, out):
     lhs_tiles.dtype = lhs_tiles.dtype.squeeze(0)
     rhs_tiles = rhs.tile((128, 128)).tile((-1, 1)).expand((result.shape[0], -1))
     rhs_tiles.dtype = rhs_tiles.dtype.squeeze(1)
+
     return lhs_tiles, rhs_tiles, result
 
 
 def _gemm_app(lhs_tiles, rhs_tiles, out):
     acc = ntl.zeros(out.shape, dtype=ntl.float32)
+
     for k_idx in range(lhs_tiles.shape[0]):
         acc += ntl.dot(lhs_tiles[k_idx], rhs_tiles[k_idx])
+
     out = acc
 
 
 def _require_nvidia_ampere_plus():
-    cuda_root = os.environ.get("CUDA_HOME") or os.environ.get("CUDA_PATH") or "/usr/local/cuda"
+    cuda_root = (
+        os.environ.get("CUDA_HOME") or os.environ.get("CUDA_PATH") or "/usr/local/cuda"
+    )
+
     if not Path(cuda_root, "include", "cuda.h").exists():
         pytest.skip("CUDA Toolkit headers required")
+
     import triton
 
     target = triton.runtime.driver.active.get_current_target()
+
     if target.backend != "cuda" or target.arch < 80 or target.warp_size != 32:
         pytest.skip("NVIDIA sm_80+ GPU required")
     return cuda_root
@@ -51,8 +59,10 @@ def _compile_cpp(source_path, executable_path, cuda_root, extra_flags=()):
     from ninetoothed.backends.materializers import nvidia_aot
 
     lib_dir = Path(cuda_root, "lib64")
+
     if not lib_dir.exists():
         lib_dir = Path(cuda_root, "lib")
+
     cmd = [
         "c++",
         "-std=c++17",

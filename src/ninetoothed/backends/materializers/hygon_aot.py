@@ -11,6 +11,7 @@ def _verify_hip_abi(compiled, runtime_types: list[str]) -> bool:
     """Verify Triton 3.1 HIP LLIR/AMDGCN ABI on Hygon gfx9xx (0 hidden scratch ptrs)."""
     info = compiled.metadata
     target = info.target
+
     if (
         target.backend != "hip"
         or not isinstance(target.arch, str)
@@ -18,13 +19,15 @@ def _verify_hip_abi(compiled, runtime_types: list[str]) -> bool:
         or target.warp_size != 64
     ):
         raise ValueError(
-            f"expected Hygon HIP gfx9xx with 64-thread waves, got {target}"
+            f"Expected Hygon HIP gfx9xx with 64-thread waves, got {target}."
         )
+
     global_scratch = getattr(info, "global_scratch_size", 0) or 0
     profile_scratch = getattr(info, "profile_scratch_size", 0) or 0
+
     if global_scratch != 0 or profile_scratch != 0:
         raise ValueError(
-            f"unexpected non-zero scratch ({global_scratch}, {profile_scratch})"
+            f"Unexpected non-zero scratch ({global_scratch}, {profile_scratch})."
         )
 
     expected_is_ptr = [kind.startswith("*") for kind in runtime_types]
@@ -33,12 +36,14 @@ def _verify_hip_abi(compiled, runtime_types: list[str]) -> bool:
     entry_line, llir_params = llir_entry_params(
         compiled.asm.get("llir", ""), entry_name, "HIP", "amdgpu_kernel"
     )
+
     if [param.startswith("ptr") for param in llir_params] != expected_is_ptr:
-        raise ValueError(f"unexpected HIP LLIR parameter ABI: {entry_line}")
+        raise ValueError(f"Unexpected HIP LLIR parameter ABI: {entry_line}.")
 
     amdgcn = compiled.asm.get("amdgcn", "")
+
     if f"{entry_name}:" not in amdgcn:
-        raise ValueError(f"HIP kernel entry {entry_name} not found in AMDGCN")
+        raise ValueError(f"HIP kernel entry {entry_name} not found in AMDGCN.")
     return ("v_mmac_" in amdgcn) or ("v_mfma_" in amdgcn)
 
 
@@ -58,6 +63,7 @@ class _HygonAotExporter(TritonAotExporter):
             for symbol in divisible_symbols
             if symbol in arg_names and symbol not in constants
         }
+
         return descriptor(divisible_by_16=indices, equal_to_1=set())
 
     def _validate_image(self, compiled, runtime_signature):
@@ -65,6 +71,7 @@ class _HygonAotExporter(TritonAotExporter):
         image = elf64_image(
             compiled, "hsaco", "expected an ELF64 AMDGPU .hsaco image", machine=224
         )
+
         return image, {"has_mmac": has_mmac}
 
 

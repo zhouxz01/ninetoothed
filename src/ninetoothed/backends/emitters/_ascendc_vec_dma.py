@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from ninetoothed.backends.emitters import ssa as common
 
 _MAX_AIV_CORES = 48
-_UB_BUDGET_BYTES = 160 * 1024  # Conservative budget inside 192 KB UB
+_UB_BUDGET_BYTES = 160 * 1024  # Conservative budget inside the 192 KB UB.
 
 _SUPPORTED_DTYPES = {
     "float32": ("float", 4, 8),
@@ -71,6 +71,7 @@ def _norm_dtype(dtype: str | None) -> str:
 def _tensor_source_shape(info) -> tuple[str, ...] | None:
     attrs = info.attrs or {}
     shape = attrs.get("source_shape") or info.source_shape or info.shape
+
     if not shape:
         return None
     return tuple(str(s) for s in shape)
@@ -79,17 +80,20 @@ def _tensor_source_shape(info) -> tuple[str, ...] | None:
 def _tensor_source_strides(info) -> tuple[str, ...]:
     attrs = info.attrs or {}
     strides = info.source_strides or attrs.get("source_strides") or ()
+
     return tuple(str(s) for s in strides)
 
 
 def _tensor_app_shape(info) -> tuple[str, ...]:
     attrs = info.attrs or {}
     shape = attrs.get("application_shape") or ()
+
     return tuple(str(s) for s in shape)
 
 
 def _tensor_layout_ops(info) -> tuple[str, ...]:
     attrs = info.attrs or {}
+
     return tuple(attrs.get("layout_operations") or ())
 
 
@@ -102,22 +106,32 @@ def _safe_alias_guard(
     same_domain_allow_inplace: dict[tuple[str, str], str] | set[tuple[str, str]],
 ) -> str:
     terms = []
+
     for i, out in enumerate(outputs):
         out_ptr = f"(uintptr_t){gm[out]}"
         out_sz = f"((uintptr_t)({span_elems[out]}) * {elem_bytes[out]}ULL)"
+
         for other in (*inputs, *outputs[i + 1 :]):
             if other not in gm:
                 continue
+
             oth_ptr = f"(uintptr_t){gm[other]}"
             oth_sz = f"((uintptr_t)({span_elems[other]}) * {elem_bytes[other]}ULL)"
             disjoint = (
                 f"(({out_ptr} >= {oth_ptr} && ({out_ptr} - {oth_ptr}) >= {oth_sz}) || "
                 f"({oth_ptr} >= {out_ptr} && ({oth_ptr} - {out_ptr}) >= {out_sz}))"
             )
-            if isinstance(same_domain_allow_inplace, dict) and (out, other) in same_domain_allow_inplace:
+
+            if (
+                isinstance(same_domain_allow_inplace, dict)
+                and (out, other) in same_domain_allow_inplace
+            ):
                 extra = same_domain_allow_inplace[(out, other)]
+
                 if extra:
-                    terms.append(f"((({out_ptr} == {oth_ptr}) && ({extra})) || {disjoint})")
+                    terms.append(
+                        f"((({out_ptr} == {oth_ptr}) && ({extra})) || {disjoint})"
+                    )
                 else:
                     terms.append(f"(({out_ptr} == {oth_ptr}) || {disjoint})")
             elif (out, other) in same_domain_allow_inplace:
@@ -130,6 +144,7 @@ def _safe_alias_guard(
 def _dma_aligned(base: str, offset: str, count: str, itemsize: int) -> str:
     # AscendC DataCopy requires 32-byte GM addresses and lengths.
     mask = 32 // itemsize - 1
+
     return (
         f"((((uintptr_t){base}) & 31) == 0) && "
         f"((({offset}) & {mask}) == 0) && ((({count}) & {mask}) == 0)"
@@ -149,6 +164,7 @@ def _emit_dma_in(
 ) -> list[str]:
     """Use fast DataCopy when GM addr & count are 32B-aligned, else DataCopyPad."""
     aligned = _dma_aligned(gm_base, gm_off_expr, cnt_expr, bpe)
+
     return [
         f"{indent}if ({aligned}) {{",
         f"{indent}    DataCopy({dst_expr}, {gt_name}[{gm_off_expr}], (uint32_t)({cnt_expr}));",
@@ -171,6 +187,7 @@ def _emit_dma_out(
     gt_name: str,
 ) -> list[str]:
     aligned = _dma_aligned(gm_base, gm_off_expr, cnt_expr, bpe)
+
     return [
         f"{indent}if ({aligned}) {{",
         f"{indent}    DataCopy({gt_name}[{gm_off_expr}], {src_expr}, (uint32_t)({cnt_expr}));",

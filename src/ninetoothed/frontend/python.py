@@ -1189,6 +1189,7 @@ class _ApplicationSSABuilder:
                 self._lower_expr(arg, operations, env).name for arg in node.args
             )
             extent = node.args[1].value - node.args[0].value
+
             return self._emit(
                 operations,
                 "call.arange",
@@ -1201,6 +1202,7 @@ class _ApplicationSSABuilder:
 
         if name == "program_id" and len(node.args) == 1 and not node.keywords:
             axis = self._lower_expr(node.args[0], operations, env)
+
             return self._emit(
                 operations,
                 "call.program_id",

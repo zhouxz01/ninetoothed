@@ -1,8 +1,8 @@
 """Exercise the Corex dynamic AOT ABI without a Python or PyTorch runtime."""
 
 import os
-from pathlib import Path
 import subprocess
+from pathlib import Path
 
 import pytest
 
@@ -11,8 +11,10 @@ import ninetoothed as nt
 
 def _require_corex():
     corex = os.environ.get("CUDA_HOME")
+
     if not corex:
         pytest.skip("Corex toolchain required")
+
     import triton
 
     if triton.runtime.driver.active.get_current_target().warp_size != 64:
@@ -25,7 +27,7 @@ def layout(x, y, out):
 
 
 def addition(x, y, out):
-    out = x + y
+    out = x + y  # noqa: F841
 
 
 @pytest.mark.parametrize("y_stride", [None, 0, 1])
@@ -44,9 +46,7 @@ def test_iluvatar_dynamic_aot(tmp_path, y_stride):
         max_num_configs=1,
     )
     const_strides = {(1, 0): y_stride} if y_stride is not None else None
-    meta = iluvatar_aot.export_iluvatar(
-        artifact, tmp_path, const_strides=const_strides
-    )
+    meta = iluvatar_aot.export_iluvatar(artifact, tmp_path, const_strides=const_strides)
     assert meta["warp_size"] == 64 and meta["bytes"] > 0
 
     (tmp_path / "main.cpp").write_text(
