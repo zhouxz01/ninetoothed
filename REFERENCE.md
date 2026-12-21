@@ -117,6 +117,6 @@
 
 ## 8. 评测模型、数据集与辅助工具说明
 
-- **目标模型**：`openbmb/MiniCPM-V-2_6`（Apache-2.0，https://huggingface.co/openbmb/MiniCPM-V-2_6）
+- **目标模型**。[openbmb/MiniCPM-V-2_6](https://huggingface.co/openbmb/MiniCPM-V-2_6) 用于推理评测。OpenBMB 代码使用 [Apache-2.0](https://github.com/OpenBMB/MiniCPM-V/blob/main/LICENSE)，模型权重单独遵循 [OpenBMB 模型许可](https://github.com/OpenBMB/MiniCPM-V/blob/main/docs/project_en.md#model-license)。
 - **正确性数据集**：`cais/mmlu`（MIT，https://huggingface.co/datasets/cais/mmlu，通过 `InfiniLM/test/bench/test_benchmark.py` 加载全量 57 学科 test 集）
 - **AI 辅助使用声明**。本人在代码起草、跨平台排查、重构审查与文档整理中使用了 AI 编程助手。所有架构设计、真机验证与最终提交均由本人审核确认。
