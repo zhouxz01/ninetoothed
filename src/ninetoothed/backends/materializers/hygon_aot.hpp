@@ -1,27 +1,22 @@
-#pragma once
+#ifndef NINETOOTHED_BACKENDS_MATERIALIZERS_HYGON_AOT_HPP_
+#define NINETOOTHED_BACKENDS_MATERIALIZERS_HYGON_AOT_HPP_
 
 #ifndef __HIP_PLATFORM_AMD__
 #define __HIP_PLATFORM_AMD__
 #endif
 #include <hip/hip_runtime_api.h>
 
-#include <cstdint>
-#include <limits>
-#include <map>
-#include <mutex>
 #include <stdexcept>
 #include <string>
 #include <utility>
+
+#include "_triton_aot.hpp"
 
 namespace ninetoothed::hygon {
 
 #ifndef NINETOOTHED_HYGON_VIEW_DEFINED
 #define NINETOOTHED_HYGON_VIEW_DEFINED
-struct View {
-  const void* data;
-  const int64_t* sizes;
-  const int64_t* strides;
-};
+using View = triton_aot::View;
 #endif
 
 inline void check(hipError_t status, const char* op) {
@@ -31,62 +26,46 @@ inline void check(hipError_t status, const char* op) {
   }
 }
 
-// One instance per generated kernel. Module lifetime follows the active HIP
-// device context.
-class ModuleCache {
- public:
-  void launch(const void* image, const char* symbol, uint64_t grid,
-              unsigned threads, unsigned shared, void* stream, void** args) {
-    if (grid == 0) {
-      return;
-    }
-    if (grid > static_cast<uint64_t>(std::numeric_limits<int>::max())) {
-      throw std::overflow_error("grid exceeds HIP launch limit");
-    }
+struct Traits {
+  static constexpr const char* kPlatformName = "HIP";
+  using Key = std::pair<int, hipCtx_t>;
+  using Module = hipModule_t;
+  using Function = hipFunction_t;
 
+  static Key current_key() {
     int device = 0;
     check(hipGetDevice(&device), "hipGetDevice");
     // DTK may report a null current context for the implicit primary context.
     // Keep that valid key and let hipModuleLoadData initialize on first use.
     hipCtx_t context = nullptr;
     check(hipCtxGetCurrent(&context), "hipCtxGetCurrent");
-
-    Entry* entry = nullptr;
-    {
-      std::lock_guard<std::mutex> guard(mutex_);
-      entry = &devices_[{device, context}];
-    }
-
-    std::call_once(entry->once, [&] {
-      // Serialize cold module loads across concurrent first-use threads.
-      static std::mutex load_mutex;
-      std::lock_guard<std::mutex> load_guard(load_mutex);
-      check(hipModuleLoadData(&entry->module, image), "hipModuleLoadData");
-      hipError_t status =
-          hipModuleGetFunction(&entry->function, entry->module, symbol);
-      if (status != hipSuccess) {
-        (void)hipModuleUnload(entry->module);
-        entry->module = nullptr;
-        check(status, "hipModuleGetFunction");
-      }
-    });
-
-    check(hipModuleLaunchKernel(entry->function, static_cast<unsigned>(grid), 1,
-                                1, threads, 1, 1, shared,
-                                static_cast<hipStream_t>(stream), args,
-                                nullptr),
-          symbol);
+    return {device, context};
   }
 
- private:
-  struct Entry {
-    std::once_flag once;
-    hipModule_t module{};
-    hipFunction_t function{};
-  };
+  static void load_module(Module* module, const void* image) {
+    check(hipModuleLoadData(module, image), "hipModuleLoadData");
+  }
 
-  std::mutex mutex_;
-  std::map<std::pair<int, hipCtx_t>, Entry> devices_;
+  static void unload_module(Module module) { (void)hipModuleUnload(module); }
+
+  static void get_function(Function* fn, Module module, const char* symbol) {
+    check(hipModuleGetFunction(fn, module, symbol), "hipModuleGetFunction");
+  }
+
+  static void configure_function(Function, unsigned) {}
+
+  static void launch_kernel(Function fn, unsigned grid, unsigned threads,
+                            unsigned shared, void* stream, void** args,
+                            const char* symbol) {
+    check(
+        hipModuleLaunchKernel(fn, grid, 1, 1, threads, 1, 1, shared,
+                              static_cast<hipStream_t>(stream), args, nullptr),
+        symbol);
+  }
 };
 
+using ModuleCache = triton_aot::ModuleCache<Traits>;
+
 }  // namespace ninetoothed::hygon
+
+#endif  // NINETOOTHED_BACKENDS_MATERIALIZERS_HYGON_AOT_HPP_

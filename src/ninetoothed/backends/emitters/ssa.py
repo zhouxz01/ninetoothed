@@ -398,7 +398,8 @@ def _render_source(
             (
                 operation
                 for operation in walked_ops
-                if operation.opcode in {"mem.atomic_add", "mem.ptr_store"} and operation.operands
+                if operation.opcode in {"mem.atomic_add", "mem.ptr_store"}
+                and operation.operands
             ),
             None,
         )
@@ -1688,9 +1689,8 @@ def _emit_linalg_dot(
         if result is not None:
             return result
 
-    dot_call = (
-        "dot_ieee" if op.attrs.get("input_precision") == "ieee" else "block_dot"
-    )
+    dot_call = "dot_ieee" if op.attrs.get("input_precision") == "ieee" else "block_dot"
+
     if (
         (ctx.block_program or ctx.vector_program)
         and len(lhs_axes) == 2
@@ -1702,6 +1702,7 @@ def _emit_linalg_dot(
         else:
             lhs_value = _emit_element(lhs, ctx.target.block_coords(lhs_axes), ctx)
             rhs_value = _emit_element(rhs, ctx.target.block_coords(rhs_axes), ctx)
+
         args = (
             (lhs_value, rhs_value)
             if dot_call == "dot_ieee"

@@ -1,21 +1,16 @@
-#pragma once
+#ifndef NINETOOTHED_BACKENDS_MATERIALIZERS_METAX_AOT_HPP_
+#define NINETOOTHED_BACKENDS_MATERIALIZERS_METAX_AOT_HPP_
 
 #include <mcr/mc_runtime.h>
 
-#include <cstdint>
-#include <limits>
-#include <map>
-#include <mutex>
 #include <stdexcept>
 #include <string>
 
+#include "_triton_aot.hpp"
+
 namespace ninetoothed::metax {
 
-struct View {
-  const void* data;
-  const int64_t* sizes;
-  const int64_t* strides;
-};
+using View = triton_aot::View;
 
 inline void check(mcError_t status, const char* op) {
   if (status != mcSuccess) {
@@ -23,55 +18,41 @@ inline void check(mcError_t status, const char* op) {
   }
 }
 
-// One instance per generated kernel. Module lifetime follows the device context.
-class ModuleCache {
- public:
-  void launch(const void* image, const char* symbol, uint64_t grid,
-              unsigned threads, unsigned shared, void* stream, void** args) {
-    if (grid == 0) {
-      return;
-    }
-    if (grid > static_cast<uint64_t>(std::numeric_limits<int>::max())) {
-      throw std::overflow_error("grid exceeds MACA launch limit");
-    }
+struct Traits {
+  static constexpr const char* kPlatformName = "MACA";
+  using Key = int;
+  using Module = mcModule_t;
+  using Function = mcFunction_t;
 
+  static Key current_key() {
     int device = 0;
     check(mcGetDevice(&device), "mcGetDevice");
+    return device;
+  }
 
-    Entry* entry = nullptr;
-    {
-      std::lock_guard<std::mutex> guard(mutex_);
-      entry = &devices_[device];
-    }
-    std::call_once(entry->once, [&] {
-      // Serialize cold module loads across concurrent first-use threads.
-      static std::mutex load_mutex;
-      std::lock_guard<std::mutex> load_guard(load_mutex);
-      check(mcModuleLoadData(&entry->module, image), "mcModuleLoadData");
-      const mcError_t status =
-          mcModuleGetFunction(&entry->function, entry->module, symbol);
-      if (status != mcSuccess) {
-        (void)mcModuleUnload(entry->module);
-        entry->module = nullptr;
-        check(status, "mcModuleGetFunction");
-      }
-    });
+  static void load_module(Module* module, const void* image) {
+    check(mcModuleLoadData(module, image), "mcModuleLoadData");
+  }
 
-    check(mcModuleLaunchKernel(entry->function, static_cast<unsigned>(grid), 1,
-                               1, threads, 1, 1, shared,
+  static void unload_module(Module module) { (void)mcModuleUnload(module); }
+
+  static void get_function(Function* fn, Module module, const char* symbol) {
+    check(mcModuleGetFunction(fn, module, symbol), "mcModuleGetFunction");
+  }
+
+  static void configure_function(Function, unsigned) {}
+
+  static void launch_kernel(Function fn, unsigned grid, unsigned threads,
+                            unsigned shared, void* stream, void** args,
+                            const char* symbol) {
+    check(mcModuleLaunchKernel(fn, grid, 1, 1, threads, 1, 1, shared,
                                static_cast<mcStream_t>(stream), args, nullptr),
           symbol);
   }
-
- private:
-  struct Entry {
-    std::once_flag once;
-    mcModule_t module{};
-    mcFunction_t function{};
-  };
-
-  std::mutex mutex_;
-  std::map<int, Entry> devices_;
 };
 
+using ModuleCache = triton_aot::ModuleCache<Traits>;
+
 }  // namespace ninetoothed::metax
+
+#endif  // NINETOOTHED_BACKENDS_MATERIALIZERS_METAX_AOT_HPP_

@@ -242,6 +242,7 @@ class TritonTarget(EmitterTarget):
         if name == "load" and args:
             if len(args) == 1:
                 return f"tl.load({args[0]})"
+
             if len(args) == 2:
                 return f"tl.load({args[0]}, mask={args[1]})"
             return f"tl.load({args[0]}, mask={args[1]}, other={args[2]})"
@@ -255,7 +256,7 @@ class TritonTarget(EmitterTarget):
             return f"tl.cumsum({args[0]}, axis={args[1]})"
 
         if name == "dot_ieee" and len(args) == 2:
-            return f"tl.dot({args[0]}, {args[1]}, input_precision=\"ieee\")"
+            return f'tl.dot({args[0]}, {args[1]}, input_precision="ieee")'
 
         if name == "block_dot" and len(args) == 2:
             return f"tl.dot({args[0]}, {args[1]})"

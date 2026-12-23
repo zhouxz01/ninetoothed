@@ -421,7 +421,10 @@ def _verify_memory_contract(
 
     (min_ops, max_ops), results = signatures[operation.opcode]
 
-    if not (min_ops <= len(operation.operands) <= max_ops) or len(operation.results) != results:
+    if (
+        not (min_ops <= len(operation.operands) <= max_ops)
+        or len(operation.results) != results
+    ):
         raise VerificationError(
             f"Operation `{location}` requires {min_ops}..{max_ops} operands and {results} results."
         )
