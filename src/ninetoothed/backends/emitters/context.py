@@ -87,6 +87,7 @@ class EmitContext:
     cooperative_reduction_program: bool = False
     scheduled_reductions: frozenset[str] = frozenset()
     reduction_schedule: Mapping[str, Any] | None = None
+    ptr_store_program: bool = False
     tensor_buffers: Mapping[str, tuple[str, tuple[str, ...]]] = field(
         default_factory=dict
     )
@@ -146,6 +147,7 @@ class EmitContext:
             "cooperative_reduction_program": self.cooperative_reduction_program,
             "scheduled_reductions": self.scheduled_reductions,
             "reduction_schedule": self.reduction_schedule,
+            "ptr_store_program": self.ptr_store_program,
             "tensor_buffers": self.tensor_buffers,
         }
         data.update(kwargs)

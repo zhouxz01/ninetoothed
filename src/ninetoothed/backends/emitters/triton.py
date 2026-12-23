@@ -92,6 +92,8 @@ class TritonTarget(EmitterTarget):
             else f"tl.{common.normalize_dtype(dtype)}"
         )
 
+        if shape == "()":
+            return f"tl.cast({value}, {dtype_expr})"
         return f"tl.full({shape}, {value}, {dtype_expr})"
 
     def loop_initializer(self, shape: str, value: str, dtype: str) -> str:
@@ -106,6 +108,8 @@ class TritonTarget(EmitterTarget):
             else f"tl.{common.normalize_dtype(dtype)}"
         )
 
+        if shape == "()":
+            return f"tl.cast({value}, {dtype_expr})"
         return f"tl.broadcast_to(tl.cast({value}, {dtype_expr}), {shape})"
 
     def literal(self, value: Any) -> str:
@@ -236,7 +240,22 @@ class TritonTarget(EmitterTarget):
             return f"tl.atomic_add({args[0]}, {args[1]})"
 
         if name == "load" and args:
-            return f"tl.load({args[0]})"
+            if len(args) == 1:
+                return f"tl.load({args[0]})"
+            if len(args) == 2:
+                return f"tl.load({args[0]}, mask={args[1]})"
+            return f"tl.load({args[0]}, mask={args[1]}, other={args[2]})"
+
+        if name == "ptr_store" and len(args) >= 2:
+            if len(args) == 2:
+                return f"tl.store({args[0]}, {args[1]})"
+            return f"tl.store({args[0]}, {args[1]}, mask={args[2]})"
+
+        if name == "cumsum" and len(args) == 2:
+            return f"tl.cumsum({args[0]}, axis={args[1]})"
+
+        if name == "dot_ieee" and len(args) == 2:
+            return f"tl.dot({args[0]}, {args[1]}, input_precision=\"ieee\")"
 
         if name == "block_dot" and len(args) == 2:
             return f"tl.dot({args[0]}, {args[1]})"
@@ -256,6 +275,7 @@ class TritonTarget(EmitterTarget):
             "atan2": "tl.atan2",
             "_atan2_approx": "tl.atan2",
             "ceil": "tl.ceil",
+            "arange": "tl.arange",
             "cos": "tl.cos",
             "cosh": "tl.cosh",
             "erf": "tl.erf",
@@ -266,6 +286,7 @@ class TritonTarget(EmitterTarget):
             "log1p": "tl.log",
             "log2": "tl.log2",
             "log10": "tl.log",
+            "program_id": "tl.program_id",
             "maximum": "tl.maximum",
             "max": "tl.maximum",
             "minimum": "tl.minimum",
@@ -779,7 +800,9 @@ _EXP_INPUT = """
 @triton.jit
 def _nt_exp_input(value):
     tensor_value = _nt_cast_like(value, value)
-    if tensor_value.dtype == tl.float16 or tensor_value.dtype == tl.bfloat16:
+    if tensor_value.dtype == tl.float16:
+        return tensor_value.to(tl.float32)
+    elif tensor_value.dtype == tl.bfloat16:
         return tensor_value.to(tl.float32)
     else:
         return tensor_value

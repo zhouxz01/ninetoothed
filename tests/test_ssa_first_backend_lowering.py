@@ -560,7 +560,7 @@ def random_application(seed, out):
                 "\ndef full_application(out):\n    out = full((n,), 2.5)\n",
                 (TensorSpec(ndim=1, shape=("n",), dtype="float32", name="out"),),
                 {
-                    "triton": "tl.full((), v0, tl.float32)",
+                    "triton": "tl.cast(v0, tl.float32)",
                     "cuda": "static_cast<float>(v0)",
                     "tilelang": 'T.Cast("float32", v0)',
                 },
@@ -569,7 +569,7 @@ def random_application(seed, out):
                 "\ndef zeros_application(out):\n    out = zeros((n,))\n",
                 (TensorSpec(ndim=1, shape=("n",), dtype="float32", name="out"),),
                 {
-                    "triton": "tl.full((), 0.0, tl.float32)",
+                    "triton": "tl.cast(0.0, tl.float32)",
                     "cuda": "static_cast<float>(0.0)",
                     "tilelang": 'T.Cast("float32", 0.0)',
                 },

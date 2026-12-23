@@ -380,7 +380,10 @@ def _render_source(
     output = (
         outputs[0]
         if outputs
-        else (kernel.tensors[-1].name if kernel.tensors else "out")
+        else next(
+            (tensor.name for tensor in kernel.tensors if tensor.ndim > 0),
+            kernel.tensors[-1].name if kernel.tensors else "out",
+        )
     )
     output_info = tensor_infos.get(output)
     outer_axes = _tensor_axes(output_info, fallback=("n",))
@@ -395,7 +398,7 @@ def _render_source(
             (
                 operation
                 for operation in walked_ops
-                if operation.opcode == "mem.atomic_add" and operation.operands
+                if operation.opcode in {"mem.atomic_add", "mem.ptr_store"} and operation.operands
             ),
             None,
         )
@@ -432,22 +435,33 @@ def _render_source(
     )
 
     has_dot = any(op.opcode in {"linalg.dot", "linalg.matmul"} for op in walked_ops)
+    has_ptr_store = not stores and any(
+        op.opcode == "mem.ptr_store" for op in walked_ops
+    )
     vector_block_program = bool(
         target.vector_value_semantics
-        and split_outer_inner
         and (
-            (len(value_axes) == 2 and has_dot)
+            has_ptr_store
             or (
-                program.metadata.get("schedule", {})
-                .get("block_reductions", {})
-                .get("enabled", False)
-                and 1 <= len(value_axes) <= 2
+                split_outer_inner
+                and (
+                    (len(value_axes) == 2 and has_dot)
+                    or (
+                        program.metadata.get("schedule", {})
+                        .get("block_reductions", {})
+                        .get("enabled", False)
+                        and 1 <= len(value_axes) <= 2
+                    )
+                    or group_mapping == "block-vector"
+                )
             )
-            or group_mapping == "block-vector"
         )
     )
     vector_scalar_program = bool(
-        target.vector_value_semantics and primary_atomic is not None and not value_axes
+        target.vector_value_semantics
+        and not vector_block_program
+        and primary_atomic is not None
+        and not value_axes
     )
     cooperative_reduction_program = bool(
         reduction_schedule is not None
@@ -570,6 +584,7 @@ def _render_source(
         block_program=vector_block_program,
         native_block_program=native_block_program,
         vector_program=vector_reduction_program,
+        ptr_store_program=has_ptr_store,
         coordinate_exprs=(
             coordinate_exprs
             if vector_reduction_program or cooperative_reduction_program
@@ -599,6 +614,7 @@ def _render_source(
         native_block_program=native_block_program,
         vector_program=vector_reduction_program,
         cooperative_reduction_program=cooperative_reduction_program,
+        ptr_store_program=has_ptr_store,
     )
 
     context = ModuleRenderContext(
@@ -661,10 +677,11 @@ def _with_contiguous_1d_fast_path(
     native_block_program: bool,
     vector_program: bool,
     cooperative_reduction_program: bool,
+    ptr_store_program: bool = False,
 ) -> str:
     logical_infos = tuple(tensor_infos[tensor.name] for tensor in kernel.tensors)
 
-    if vector_program or cooperative_reduction_program:
+    if vector_program or cooperative_reduction_program or ptr_store_program:
         return generic_body
 
     if not logical_infos or any(
@@ -806,6 +823,7 @@ def _render_body(
     coordinate_exprs: tuple[str, ...] = (),
     reduction_schedule: Mapping[str, Any] | None = None,
     cooperative_reduction_program: bool = False,
+    ptr_store_program: bool = False,
 ) -> str:
     output = outputs[0] if outputs else "out"
     lines: list[str] = []
@@ -927,6 +945,7 @@ def _render_body(
             str(result) for result in (reduction_schedule or {}).get("reductions", ())
         ),
         reduction_schedule=reduction_schedule,
+        ptr_store_program=ptr_store_program,
     )
 
     _prepare_scalar_carry_analysis(operations, ctx)
@@ -1072,7 +1091,7 @@ def _is_top_level_effect(op: ssa.Operation) -> bool:
     loop, if, or other effect recursively asks for the value.  This keeps the
     source generator operator-agnostic while avoiding dead top-level temporaries.
     """
-    if op.opcode in {"mem.store", "mem.atomic_add"}:
+    if op.opcode in {"mem.store", "mem.atomic_add", "mem.ptr_store"}:
         return True
 
     if op.opcode in {"scf.for", "scf.if"}:
@@ -1215,7 +1234,7 @@ def _emit_operation(op: ssa.Operation, ctx: _EmitContext) -> None:
 
         return
 
-    if op.opcode == "mem.atomic_add":
+    if op.opcode in {"mem.atomic_add", "mem.ptr_store"}:
         expression = _operation_expr(op, ctx)
         ctx.lines.append(expression + (";" if ctx.target.c_style_syntax else ""))
 
@@ -1390,7 +1409,7 @@ def _emit_value(name: str, ctx: _EmitContext) -> str:
             and op.opcode.startswith("arith.")
             and ctx.reduce_axis is not None
         )
-        or _should_emit_tensor_value_as_element(op)
+        or (not ctx.ptr_store_program and _should_emit_tensor_value_as_element(op))
     ):
         expr = _emit_element(name, _reduction_value_coords(name, ctx), ctx)
     else:
@@ -1486,6 +1505,11 @@ def _operation_expr(op: ssa.Operation, ctx: _EmitContext) -> str:
         return ctx.target.tensor_ref(op.operands[0])
 
     if opcode == "mem.load":
+        if len(op.operands) > 1:
+            return target.call(
+                "load",
+                tuple(_emit_value(operand, ctx) for operand in op.operands),
+            )
         return _emit_pointer_load(
             op.operands[0],
             _current_coords(_value_axes(op.results[0].name, ctx), ctx),
@@ -1500,8 +1524,13 @@ def _operation_expr(op: ssa.Operation, ctx: _EmitContext) -> str:
 
         return target.atomic_add(operands, dtype)
 
+    if opcode == "mem.ptr_store":
+        operands = tuple(_emit_value(operand, ctx) for operand in op.operands)
+
+        return target.call("ptr_store", operands)
+
     if opcode == "tensor.view":
-        if ctx.block_program:
+        if ctx.block_program or ctx.target.vector_value_semantics:
             return ctx.target.render_view(op, ctx)
         return _emit_value(op.operands[0], ctx)
 
@@ -1575,7 +1604,9 @@ def _operation_expr(op: ssa.Operation, ctx: _EmitContext) -> str:
     if opcode == "linalg.transpose":
         value = _emit_value(op.operands[0], ctx)
 
-        if ctx.block_program and len(_value_axes(op.operands[0], ctx)) == 2:
+        if (ctx.block_program or ctx.vector_program) and len(
+            _value_axes(op.operands[0], ctx)
+        ) == 2:
             # The target's default transpose primitive exchanges two matrix axes.
             return target.call("transpose", (value,))
         return value
@@ -1657,16 +1688,32 @@ def _emit_linalg_dot(
         if result is not None:
             return result
 
-    if ctx.block_program and len(lhs_axes) == 2 and len(rhs_axes) == 2:
-        lhs_value = _emit_element(lhs, ctx.target.block_coords(lhs_axes), ctx)
-        rhs_value = _emit_element(rhs, ctx.target.block_coords(rhs_axes), ctx)
-        args = ctx.target.coerce_dot_args(op, (lhs_value, rhs_value), ctx)
+    dot_call = (
+        "dot_ieee" if op.attrs.get("input_precision") == "ieee" else "block_dot"
+    )
+    if (
+        (ctx.block_program or ctx.vector_program)
+        and len(lhs_axes) == 2
+        and len(rhs_axes) == 2
+    ):
+        if ctx.ptr_store_program or (ctx.vector_program and not ctx.block_program):
+            lhs_value = _emit_value(lhs, ctx)
+            rhs_value = _emit_value(rhs, ctx)
+        else:
+            lhs_value = _emit_element(lhs, ctx.target.block_coords(lhs_axes), ctx)
+            rhs_value = _emit_element(rhs, ctx.target.block_coords(rhs_axes), ctx)
+        args = (
+            (lhs_value, rhs_value)
+            if dot_call == "dot_ieee"
+            else ctx.target.coerce_dot_args(op, (lhs_value, rhs_value), ctx)
+        )
 
-        return ctx.target.call("block_dot", args)
+        return ctx.target.call(dot_call, args)
 
     if not lhs_axes or not rhs_axes:
         return ctx.target.call(
-            "dot", tuple(_emit_value(operand, ctx) for operand in op.operands)
+            "dot_ieee" if dot_call == "dot_ieee" else "dot",
+            tuple(_emit_value(operand, ctx) for operand in op.operands),
         )
 
     local = f"{_local_symbol(op.results[0].name, ctx)}_dot"
@@ -1892,11 +1939,13 @@ def _emit_element(name: str, coords: tuple[str, ...], ctx: _EmitContext) -> str:
         return _emit_element(base, (*extract_indices, *coords), ctx)
 
     if op.opcode == "tensor.view":
-        if ctx.block_program:
+        if ctx.block_program or ctx.target.vector_value_semantics:
             return ctx.target.render_view(op, ctx, coords=coords)
         return _emit_element(op.operands[0], _view_base_coords(op, coords, ctx), ctx)
 
     if op.opcode == "linalg.transpose":
+        if ctx.ptr_store_program:
+            return ctx.target.call("transpose", (_emit_value(op.operands[0], ctx),))
         return _emit_element(op.operands[0], tuple(reversed(coords)), ctx)
 
     if op.opcode == "tensor.cast":
@@ -1909,6 +1958,11 @@ def _emit_element(name: str, coords: tuple[str, ...], ctx: _EmitContext) -> str:
         return ctx.target.tensor_ref(op.operands[0])
 
     if op.opcode == "mem.load":
+        if len(op.operands) > 1:
+            return ctx.target.call(
+                "load",
+                tuple(_emit_value(operand, ctx) for operand in op.operands),
+            )
         return _emit_pointer_load(op.operands[0], coords, ctx)
 
     if op.opcode == "select.where":
@@ -2232,6 +2286,21 @@ def _render_unchecked_scalar_expr(
     name = opcode.split(".", 1)[1]
 
     if opcode.startswith(("math.", "call.")):
+        if name in {"arange", "program_id", "cumsum"}:
+            # Triton requires literal/constexpr endpoints even when the SSA
+            # value has already been named in the surrounding block.
+            resolved_args = []
+
+            for operand, arg in zip(op.operands, args):
+                producer = ctx.operations.get(operand)
+
+                if producer is not None and producer.opcode == "arith.constant":
+                    resolved_args.append(target.literal(producer.attrs["value"]))
+                else:
+                    resolved_args.append(arg)
+
+            args = tuple(resolved_args)
+
         if target.vector_value_semantics and "libdevice." in str(
             op.attrs.get("callee", "")
         ):

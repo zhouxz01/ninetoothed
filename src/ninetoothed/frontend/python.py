@@ -1176,6 +1176,41 @@ class _ApplicationSSABuilder:
 
         name = _call_leaf_name(node.func)
 
+        if (
+            name == "arange"
+            and len(node.args) == 2
+            and not node.keywords
+            and all(
+                isinstance(arg, ast.Constant) and type(arg.value) is int
+                for arg in node.args
+            )
+        ):
+            operands = tuple(
+                self._lower_expr(arg, operations, env).name for arg in node.args
+            )
+            extent = node.args[1].value - node.args[0].value
+
+            return self._emit(
+                operations,
+                "call.arange",
+                operands=operands,
+                attrs={"callee": _unparse(node.func), "extent": extent},
+                result_type=ssa.Type(
+                    kind="tensor", shape=(str(extent),), dtype="int32"
+                ),
+            )
+
+        if name == "program_id" and len(node.args) == 1 and not node.keywords:
+            axis = self._lower_expr(node.args[0], operations, env)
+
+            return self._emit(
+                operations,
+                "call.program_id",
+                operands=(axis.name,),
+                attrs={"callee": _unparse(node.func)},
+                result_type=ssa.Type(kind="scalar", dtype="int32"),
+            )
+
         if name == "cast":
             if len(node.args) != 2 or node.keywords:
                 raise _lowering_error(
@@ -1517,14 +1552,14 @@ class _ApplicationSSABuilder:
 
     def _lower_memory_call(self, name, node, operands, operations):
         if name == "load":
-            if len(operands) != 1 or operands[0].type.kind != "pointer":
+            if not (1 <= len(operands) <= 3) or operands[0].type.kind != "pointer":
                 raise LoweringError(
-                    "The `load()` operation requires exactly one pointer operand."
+                    "The `load()` operation requires a pointer operand and optional mask/other."
                 )
             return self._emit(
                 operations,
                 "mem.load",
-                operands=(operands[0].name,),
+                operands=tuple(value.name for value in operands),
                 result_type=_load_type(operands[0].type),
             )
 
@@ -1549,6 +1584,16 @@ class _ApplicationSSABuilder:
             return self._emit(
                 operations,
                 "mem.atomic_add",
+                operands=tuple(value.name for value in operands),
+                result_type=ssa.Type(kind="scalar", dtype=dtype),
+            )
+
+        if name == "store" and len(operands) >= 2:
+            dtype = operands[1].type.dtype or "float32"
+
+            return self._emit(
+                operations,
+                "mem.ptr_store",
                 operands=tuple(value.name for value in operands),
                 result_type=ssa.Type(kind="scalar", dtype=dtype),
             )
@@ -1610,7 +1655,7 @@ class _ApplicationSSABuilder:
 
             return operands[2]
 
-        if name in {"dot", "matmul"}:
+        if name in {"dot", "dot_ieee", "matmul"}:
             result_type = (
                 _matmul_type(
                     operands[0].type,
@@ -1620,11 +1665,13 @@ class _ApplicationSSABuilder:
                 if len(operands) >= 2
                 else ssa.Type(kind="tensor")
             )
+            attrs = {"input_precision": "ieee"} if name == "dot_ieee" else {}
 
             return self._emit(
                 operations,
-                "linalg.dot" if name == "dot" else "linalg.matmul",
+                "linalg.matmul" if name == "matmul" else "linalg.dot",
                 operands=tuple(value.name for value in operands),
+                attrs=attrs,
                 result_type=result_type,
             )
 

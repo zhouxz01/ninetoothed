@@ -409,26 +409,27 @@ def _verify_memory_contract(
         return
 
     signatures = {
-        "mem.store": (2, 0),
-        "mem.data_ptr": (1, 1),
-        "mem.load": (1, 1),
-        "mem.atomic_add": (2, 1),
+        "mem.store": ((2, 2), 0),
+        "mem.data_ptr": ((1, 1), 1),
+        "mem.load": ((1, 3), 1),
+        "mem.atomic_add": ((2, 2), 1),
+        "mem.ptr_store": ((2, 3), 1),
     }
 
     if operation.opcode not in signatures:
         raise VerificationError(f"Unknown memory effect at `{location}`.")
 
-    operands, results = signatures[operation.opcode]
+    (min_ops, max_ops), results = signatures[operation.opcode]
 
-    if len(operation.operands) != operands or len(operation.results) != results:
+    if not (min_ops <= len(operation.operands) <= max_ops) or len(operation.results) != results:
         raise VerificationError(
-            f"Operation `{location}` requires {operands} operands and {results} results."
+            f"Operation `{location}` requires {min_ops}..{max_ops} operands and {results} results."
         )
 
     target = operation.operands[1 if operation.opcode == "mem.store" else 0]
     expected = (
         {"pointer"}
-        if operation.opcode in {"mem.load", "mem.atomic_add"}
+        if operation.opcode in {"mem.load", "mem.atomic_add", "mem.ptr_store"}
         else {"tensor", "scalar"}
     )
 
