@@ -21,6 +21,7 @@ class _SafeIrBuilder:
 
     def __getattr__(self, name):
         extras = object.__getattribute__(self, "_extras")
+
         if name in extras:
             return extras[name]
         return getattr(object.__getattribute__(self, "_inner"), name)
@@ -85,6 +86,7 @@ class _MooreAotExporter(TritonAotExporter):
         finally:
             if ir_mod is not None and orig_builder is not None:
                 ir_mod.builder = orig_builder
+
             if saved_cc is not None:
                 os.environ["CC"] = saved_cc
 
