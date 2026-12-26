@@ -1,6 +1,7 @@
 """Export a lowered NineToothed Triton kernel for a native MUSA caller."""
 
 import os
+import sys
 from contextlib import contextmanager
 
 from ninetoothed.backends.materializers._triton_aot import (
@@ -11,19 +12,48 @@ from ninetoothed.backends.materializers._triton_aot import (
 )
 
 
+class _SafeIrBuilder:
+    """Proxy pybind11 `ir.builder` dynamic attributes on Python 3.11 + Triton 3.1."""
+
+    def __init__(self, inner):
+        object.__setattr__(self, "_inner", inner)
+        object.__setattr__(self, "_extras", {})
+
+    def __getattr__(self, name):
+        extras = object.__getattribute__(self, "_extras")
+
+        if name in extras:
+            return extras[name]
+        return getattr(object.__getattribute__(self, "_inner"), name)
+
+    def __setattr__(self, name, value):
+        object.__getattribute__(self, "_extras")[name] = value
+
+
 class _MooreAotExporter(TritonAotExporter):
     def __init__(self, en_wmma):
         self._en_wmma = en_wmma
 
     def _load_attrs_descriptor(self):
-        from triton.backends.compiler import AttrsDescriptor
+        try:
+            from triton.backends.compiler import AttrsDescriptor
+        except ImportError:
+            from triton.compiler.compiler import AttrsDescriptor
 
         return AttrsDescriptor
 
     def _attributes(self, descriptor, arg_names, constants, divisible_symbols):
-        indices = sorted({arg_names.index(symbol) for symbol in divisible_symbols})
+        indices = sorted(
+            {
+                arg_names.index(symbol)
+                for symbol in divisible_symbols
+                if symbol not in constants
+            }
+        )
 
-        return property_attrs(descriptor, indices)
+        if hasattr(descriptor(), "arg_properties"):
+            return property_attrs(descriptor, indices)
+        return descriptor(divisible_by_16=set(indices), equal_to_1=set())
 
     def _compile_options(self, num_warps, num_stages):
         options = super()._compile_options(num_warps, num_stages)
@@ -35,10 +65,28 @@ class _MooreAotExporter(TritonAotExporter):
     def _compile_context(self):
         # A host CC setting can interfere with MUSA compiler probes.
         saved_cc = os.environ.pop("CC", None)
+        ir_mod = None
+        orig_builder = None
+
+        if sys.version_info[:2] == (3, 11):
+            import triton
+
+            if triton.__version__.startswith("3.1."):
+                from triton._C.libtriton import ir as ir_mod
+
+                orig_builder = ir_mod.builder
+
+                def _wrapped_builder(ctx):
+                    return _SafeIrBuilder(orig_builder(ctx))
+
+                ir_mod.builder = _wrapped_builder
 
         try:
             yield
         finally:
+            if ir_mod is not None and orig_builder is not None:
+                ir_mod.builder = orig_builder
+
             if saved_cc is not None:
                 os.environ["CC"] = saved_cc
 
@@ -91,7 +139,7 @@ def export_moore(
         divisible_by: Mapping `(input_idx, "sizes" | "strides", axis) -> 16`.
         constexpr_params: Mapping `(input_idx, "sizes" | "strides", axis) -> int`.
         en_wmma: Enable hardware WMMA matrix units on `mp_22` (disabled by
-            default in MUSA Triton 3.2; set `True` for `tl.dot` kernels).
+            default in MUSA Triton; set `True` for low-precision `tl.dot` kernels).
     """
     return _MooreAotExporter(en_wmma).export(
         artifact,

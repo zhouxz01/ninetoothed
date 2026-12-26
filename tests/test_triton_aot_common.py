@@ -232,7 +232,7 @@ def _assert_attrs(platform, attrs, specialized):
             "equal_to_1": set(),
         }
     elif platform in ("iluvatar", "moore"):
-        indices = [3, 1, 4, 0, 6] if platform == "iluvatar" else [0, 1, 3, 4, 6]
+        indices = [3, 1, 4, 0, 6] if platform == "iluvatar" else [0, 1, 3, 4]
         assert attrs.property_values == {"tt.divisibility": 16}
         assert attrs.arg_properties == {
             "tt.divisibility": indices if specialized else []
