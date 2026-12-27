@@ -425,8 +425,9 @@ def _verify_memory_contract(
         not (min_ops <= len(operation.operands) <= max_ops)
         or len(operation.results) != results
     ):
+        expected_ops = f"{min_ops}" if min_ops == max_ops else f"{min_ops}..{max_ops}"
         raise VerificationError(
-            f"Operation `{location}` requires {min_ops}..{max_ops} operands and {results} results."
+            f"Operation `{location}` requires {expected_ops} operands and {results} results."
         )
 
     target = operation.operands[1 if operation.opcode == "mem.store" else 0]
